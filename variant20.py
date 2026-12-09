@@ -322,6 +322,51 @@ def save_plots(
         print("Установите ее командой: python3 -m pip install -r requirements.txt")
         return
 
+    def add_hover(ax, curves) -> None:
+        annotation = ax.annotate(
+            "",
+            xy=(0, 0),
+            xytext=(12, 12),
+            textcoords="offset points",
+            bbox={"boxstyle": "round", "fc": "white", "alpha": 0.9},
+        )
+        annotation.set_visible(False)
+
+        def on_motion(event) -> None:
+            if event.inaxes != ax or event.xdata is None or event.ydata is None:
+                annotation.set_visible(False)
+                ax.figure.canvas.draw_idle()
+                return
+
+            x = event.xdata
+            lines = [f"x={x:.6g}", f"y={event.ydata:.6g}"]
+            for label, curve_x, curve_y in curves:
+                data_x = np.asarray(curve_x)
+                data_y = np.asarray(curve_y)
+                if x < data_x[0] or x > data_x[-1]:
+                    continue
+                if ax.get_xscale() == "log":
+                    sample_x = np.log10(data_x)
+                    hover_x = np.log10(x)
+                else:
+                    sample_x = data_x
+                    hover_x = x
+                if ax.get_yscale() == "log":
+                    sample_y = np.log10(data_y)
+                else:
+                    sample_y = data_y
+                value = np.interp(hover_x, sample_x, sample_y)
+                if ax.get_yscale() == "log":
+                    value = 10 ** value
+                lines.append(f"{label}: {value:.6g}")
+
+            annotation.xy = (x, event.ydata)
+            annotation.set_text("\n".join(lines))
+            annotation.set_visible(True)
+            ax.figure.canvas.draw_idle()
+
+        ax.figure.canvas.mpl_connect("motion_notify_event", on_motion)
+
     plt.figure(figsize=(8, 5))
     plt.plot(x_ode, y_fd, "o-", markevery=max(1, len(x_ode) // 12),
              label="Конечные разности")
@@ -333,38 +378,14 @@ def save_plots(
     plt.title("Вариант 20. Решение краевой задачи для ОДУ")
     plt.grid(True, linestyle=":")
     plt.legend()
+    hover_axes = plt.gca()
+    add_hover(hover_axes, [
+        ("МКР", x_ode, y_fd),
+        ("МКЭ", x_ode, y_fem),
+        ("Точное", x_ode, y_exact),
+    ])
     plt.tight_layout()
     plt.savefig("variant20_ode.png", dpi=150)
-
-    # При наведении курсора выводятся координаты ближайшей точки кривой.
-    hover_figure = plt.gcf()
-    hover_axes = plt.gca()
-    hover_annotation = hover_axes.annotate(
-        "",
-        xy=(0, 0),
-        xytext=(12, 12),
-        textcoords="offset points",
-        bbox={"boxstyle": "round", "fc": "white", "alpha": 0.85},
-    )
-    hover_annotation.set_visible(False)
-
-    def on_motion(event):
-        if event.inaxes != hover_axes or event.xdata is None or event.ydata is None:
-            hover_annotation.set_visible(False)
-            hover_figure.canvas.draw_idle()
-            return
-        index = min(
-            range(len(x_ode)),
-            key=lambda i: abs(x_ode[i] - event.xdata),
-        )
-        hover_annotation.xy = (x_ode[index], y_exact[index])
-        hover_annotation.set_text(
-            f"x={x_ode[index]:.6f}\ny={y_exact[index]:.6f}"
-        )
-        hover_annotation.set_visible(True)
-        hover_figure.canvas.draw_idle()
-
-    hover_figure.canvas.mpl_connect("motion_notify_event", on_motion)
 
     plt.figure(figsize=(8, 5))
     plt.plot(x_pde, history[-1], "b-", linewidth=2)
@@ -372,6 +393,7 @@ def save_plots(
     plt.ylabel("u(x,10)")
     plt.title("Профиль решения параболического уравнения при t=10 с")
     plt.grid(True, linestyle=":")
+    add_hover(plt.gca(), [("u(x,10)", x_pde, history[-1])])
     plt.tight_layout()
     plt.savefig("variant20_pde_profile.png", dpi=150)
 
@@ -386,6 +408,11 @@ def save_plots(
     plt.title("Ход решения во времени")
     plt.grid(True, linestyle=":")
     plt.legend()
+    add_hover(plt.gca(), [
+        (f"t={times[index]:.1f} с", x_pde, history[index])
+        for index in snapshot_times
+        if index < len(history)
+    ])
     plt.tight_layout()
     plt.savefig("variant20_pde_history.png", dpi=150)
 
@@ -397,6 +424,10 @@ def save_plots(
     plt.title("Сходимость численных методов первого задания")
     plt.grid(True, which="both", linestyle=":")
     plt.legend()
+    add_hover(plt.gca(), [
+        ("МКР", convergence_sizes, fd_errors),
+        ("МКЭ", convergence_sizes, fem_errors),
+    ])
     plt.tight_layout()
     plt.savefig("variant20_ode_convergence.png", dpi=150)
 

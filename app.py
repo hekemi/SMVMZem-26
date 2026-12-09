@@ -46,7 +46,7 @@ PAGE = r"""<!doctype html>
     .panel.active { display:block; }
     .plot { position:relative; width:100%; min-height:360px; }
     svg { width:100%; height:auto; display:block; background:#0b1524; border-radius:10px; }
-    .tooltip { position:absolute; z-index:5; pointer-events:none; display:none; background:#06101c; border:1px solid #79c5ef; border-radius:8px; padding:8px 10px; font-size:13px; white-space:nowrap; box-shadow:0 6px 18px #0008; }
+    .tooltip { position:absolute; z-index:5; pointer-events:none; display:none; background:#06101c; border:1px solid #79c5ef; border-radius:8px; padding:8px 10px; font-size:13px; white-space:pre-line; box-shadow:0 6px 18px #0008; }
     table { border-collapse:collapse; width:100%; }
     th,td { border-bottom:1px solid var(--line); padding:8px; text-align:right; }
     th:first-child,td:first-child { text-align:left; }
@@ -143,13 +143,15 @@ function svgElement(name, attrs={}) {
 }
 
 function showTooltip(target, text, event) {
-  let tip = target.querySelector(".tooltip");
+  const tip = target.querySelector(".tooltip");
   if (!tip) return;
   tip.textContent = text;
   tip.style.display = "block";
   const rect = target.getBoundingClientRect();
-  tip.style.left = Math.min(rect.width - 170, event.clientX - rect.left + 12) + "px";
-  tip.style.top = Math.max(8, event.clientY - rect.top - 42) + "px";
+  const maxLeft = Math.max(8, rect.width - tip.offsetWidth - 8);
+  const maxTop = Math.max(8, rect.height - tip.offsetHeight - 8);
+  tip.style.left = Math.max(8, Math.min(maxLeft, event.clientX - rect.left + 12)) + "px";
+  tip.style.top = Math.max(8, Math.min(maxTop, event.clientY - rect.top - 12)) + "px";
 }
 
 function hideTooltip(target) {
@@ -174,6 +176,7 @@ function linePlot(containerId, series, options={}) {
   if (ymin===ymax) { ymin-=1; ymax+=1; }
   const X=x=>m.l+(x-xmin)/(xmax-xmin)*(w-m.l-m.r);
   const Y=y=>h-m.b-(y-ymin)/(ymax-ymin)*(h-m.t-m.b);
+  const plotWidth=w-m.l-m.r, plotHeight=h-m.t-m.b;
 
   for(let i=0;i<=5;i++) {
     const x=m.l+i*(w-m.l-m.r)/5;
@@ -190,23 +193,71 @@ function linePlot(containerId, series, options={}) {
     ty.textContent=yv.toFixed(options.yDigits??4); svg.appendChild(ty);
   }
 
-  series.forEach((s,seriesIndex)=>{
+  series.forEach((s)=>{
     const points=s.data.map(p=>`${X(p.x)},${Y(p.y)}`).join(" ");
     svg.appendChild(svgElement("polyline",{points,fill:"none",stroke:s.color,"stroke-width":"2.5"}));
     s.data.forEach((p,index)=>{
       if(index%options.pointStep!==0 && index!==s.data.length-1) return;
       const c=svgElement("circle",{cx:X(p.x),cy:Y(p.y),r:4,fill:s.color,stroke:"#09111f","stroke-width":"1"});
-      c.addEventListener("mousemove",(event)=>{
-        tooltip.textContent=`${s.name}\nx=${p.x.toFixed(options.xDigits??5)}\ny=${p.y.toFixed(options.yDigits??6)}`;
-        tooltip.style.display="block";
-        const rect=container.getBoundingClientRect();
-        tooltip.style.left=Math.min(rect.width-180,event.offsetX+12)+"px";
-        tooltip.style.top=Math.max(8,event.offsetY-45)+"px";
-      });
-      c.addEventListener("mouseleave",()=>tooltip.style.display="none");
       svg.appendChild(c);
     });
   });
+
+  const hoverX=svgElement("line",{y1:m.t,y2:h-m.b,stroke:"#edf4ff","stroke-width":"1","stroke-dasharray":"4 4",display:"none","pointer-events":"none"});
+  const hoverY=svgElement("line",{x1:m.l,x2:w-m.r,stroke:"#edf4ff","stroke-width":"1","stroke-dasharray":"4 4",display:"none","pointer-events":"none"});
+  svg.appendChild(hoverX);
+  svg.appendChild(hoverY);
+  const hoverPoints=series.map(s=>{
+    const marker=svgElement("circle",{r:5,fill:s.color,stroke:"#fff","stroke-width":"1.5",display:"none","pointer-events":"none"});
+    svg.appendChild(marker);
+    return marker;
+  });
+  function valueAtX(data,x) {
+    if (!data.length || x<data[0].x || x>data[data.length-1].x) return null;
+    for(let i=1;i<data.length;i++) {
+      if(x<=data[i].x) {
+        const left=data[i-1], right=data[i];
+        const fraction=(x-left.x)/(right.x-left.x);
+        return left.y+fraction*(right.y-left.y);
+      }
+    }
+    return data[data.length-1].y;
+  }
+  svg.addEventListener("mousemove",event=>{
+    const point=svg.createSVGPoint();
+    point.x=event.clientX;
+    point.y=event.clientY;
+    const svgPoint=point.matrixTransform(svg.getScreenCTM().inverse());
+    if(svgPoint.x<m.l || svgPoint.x>w-m.r || svgPoint.y<m.t || svgPoint.y>h-m.b) {
+      hideTooltip(container);
+      hoverX.setAttribute("display","none");
+      hoverY.setAttribute("display","none");
+      hoverPoints.forEach(marker=>marker.setAttribute("display","none"));
+      return;
+    }
+    const x=xmin+(svgPoint.x-m.l)/plotWidth*(xmax-xmin);
+    const y=ymax-(svgPoint.y-m.t)/plotHeight*(ymax-ymin);
+    hoverX.setAttribute("x1",svgPoint.x);
+    hoverX.setAttribute("x2",svgPoint.x);
+    hoverX.setAttribute("display","block");
+    hoverY.setAttribute("y1",svgPoint.y);
+    hoverY.setAttribute("y2",svgPoint.y);
+    hoverY.setAttribute("display","block");
+    const lines=[`x=${x.toFixed(6)}`,`y=${y.toFixed(6)}`];
+    series.forEach((s,index)=>{
+      const value=valueAtX(s.data,x);
+      if(value===null) {
+        hoverPoints[index].setAttribute("display","none");
+        return;
+      }
+      hoverPoints[index].setAttribute("cx",X(x));
+      hoverPoints[index].setAttribute("cy",Y(value));
+      hoverPoints[index].setAttribute("display","block");
+      lines.push(`${s.name}: ${value.toFixed(6)}`);
+    });
+    showTooltip(container,lines.join("\n"),event);
+  });
+  svg.addEventListener("mouseleave",()=>hideTooltip(container));
 
   const lx=options.legendX??m.l;
   series.forEach((s,i)=>{
@@ -232,6 +283,7 @@ function heatmap(containerId, xValues, timeValues, matrix) {
   const svg=svgElement("svg",{viewBox:`0 0 ${w} ${h}`}); container.appendChild(svg);
   const flat=matrix.flat(); const min=Math.min(...flat),max=Math.max(...flat);
   const cw=(w-m.l-m.r)/xValues.length, ch=(h-m.t-m.b)/timeValues.length;
+  const plotWidth=w-m.l-m.r, plotHeight=h-m.t-m.b;
   function color(v) {
     const t=(v-min)/(max-min||1);
     const r=Math.round(68+187*t), g=Math.round(1+153*(1-t)), b=Math.round(84+171*(1-t));
@@ -240,17 +292,46 @@ function heatmap(containerId, xValues, timeValues, matrix) {
   timeValues.forEach((time,j)=>{
     xValues.forEach((x,i)=>{
       const rect=svgElement("rect",{x:m.l+i*cw,y:h-m.b-(j+1)*ch,width:cw+0.5,height:ch+0.5,fill:color(matrix[j][i])});
-      rect.addEventListener("mousemove",(event)=>{
-        tooltip.textContent=`x=${x.toFixed(4)} м\nt=${time.toFixed(2)} с\nu=${matrix[j][i].toFixed(6)}`;
-        tooltip.style.display="block";
-        const rectBox=container.getBoundingClientRect();
-        tooltip.style.left=Math.min(rectBox.width-180,event.offsetX+12)+"px";
-        tooltip.style.top=Math.max(8,event.offsetY-45)+"px";
-      });
-      rect.addEventListener("mouseleave",()=>tooltip.style.display="none");
       svg.appendChild(rect);
     });
   });
+  const hoverX=svgElement("line",{y1:m.t,y2:h-m.b,stroke:"#edf4ff","stroke-width":"1","stroke-dasharray":"4 4",display:"none","pointer-events":"none"});
+  const hoverY=svgElement("line",{x1:m.l,x2:w-m.r,stroke:"#edf4ff","stroke-width":"1","stroke-dasharray":"4 4",display:"none","pointer-events":"none"});
+  svg.appendChild(hoverX);
+  svg.appendChild(hoverY);
+  function valueAtIndex(values,index) {
+    const left=Math.floor(index), right=Math.min(left+1,values.length-1);
+    const fraction=index-left;
+    return values[left]+fraction*(values[right]-values[left]);
+  }
+  svg.addEventListener("mousemove",event=>{
+    const point=svg.createSVGPoint();
+    point.x=event.clientX;
+    point.y=event.clientY;
+    const svgPoint=point.matrixTransform(svg.getScreenCTM().inverse());
+    if(svgPoint.x<m.l || svgPoint.x>w-m.r || svgPoint.y<m.t || svgPoint.y>h-m.b) {
+      hideTooltip(container);
+      hoverX.setAttribute("display","none");
+      hoverY.setAttribute("display","none");
+      return;
+    }
+    const xIndex=(svgPoint.x-m.l)/plotWidth*(xValues.length-1);
+    const timeIndex=(h-m.b-svgPoint.y)/plotHeight*(timeValues.length-1);
+    const lowerTime=Math.floor(timeIndex), upperTime=Math.min(lowerTime+1,timeValues.length-1);
+    const rowFraction=timeIndex-lowerTime;
+    const lowerValue=valueAtIndex(matrix[lowerTime],xIndex);
+    const upperValue=valueAtIndex(matrix[upperTime],xIndex);
+    const value=lowerValue+rowFraction*(upperValue-lowerValue);
+    const x=valueAtIndex(xValues,xIndex), time=valueAtIndex(timeValues,timeIndex);
+    hoverX.setAttribute("x1",svgPoint.x);
+    hoverX.setAttribute("x2",svgPoint.x);
+    hoverX.setAttribute("display","block");
+    hoverY.setAttribute("y1",svgPoint.y);
+    hoverY.setAttribute("y2",svgPoint.y);
+    hoverY.setAttribute("display","block");
+    showTooltip(container,`x=${x.toFixed(6)} м\nt=${time.toFixed(4)} с\nu=${value.toFixed(6)}`,event);
+  });
+  svg.addEventListener("mouseleave",()=>hideTooltip(container));
   [0,timeValues.length-1].forEach((j)=>{
     const ty=svgElement("text",{x:m.l-10,y:h-m.b-j*(h-m.t-m.b)/(timeValues.length-1)+4,"text-anchor":"end",fill:"#a8b8cf","font-size":"11"});
     ty.textContent=timeValues[j].toFixed(1); svg.appendChild(ty);
