@@ -1,14 +1,14 @@
-"""Расчётная работа, вариант 20. Две задачи численными методами.
+# Расчётная работа, вариант 20. Две задачи численными методами.
 
-Задание 1: y'' + y'/x - 2y/x^2 = x на [0.7; 1], y(0.7)=0, -y'(1)+0.5y(1)=1 (МКР и МКЭ).
-Задание 2: u_t = a^2 u_xx + b u_x + c u + f(x,t), неявная схема (МКР) и МКЭ.
+# Задание 1: y'' + y'/x - 2y/x^2 = x на [0.7; 1], y(0.7)=0, -y'(1)+0.5y(1)=1 (МКР и МКЭ).
+# Задание 2: u_t = a^2 u_xx + b u_x + c u + f(x,t), неявная схема (МКР) и МКЭ.
 
-Запуск (консоль):        python3 variant20.py
-Окно с графиками:        python3 variant20.py --gui
-Сохранить графики в PNG: python3 variant20.py --save
-Параметры сеток:         python3 variant20.py --n 200 --nx 100 --nt 500
-Зависимости: numpy, scipy, matplotlib; для окна ещё Tkinter (python3-tk).
-"""
+# Запуск (консоль):        python3 variant20.py
+# Окно с графиками:        python3 variant20.py --gui
+# Сохранить графики в PNG: python3 variant20.py --save
+# Параметры сеток:         python3 variant20.py --n 200 --nx 100 --nt 500
+# Зависимости: numpy, scipy, matplotlib; для окна ещё Tkinter (python3-tk).
+
 import argparse
 from functools import lru_cache
 
@@ -44,7 +44,7 @@ def exact_ode(x):
 
 
 def solve_ode_fdm(n=TASK1_INTERVALS):
-    """МКР 2-го порядка; правое условие Робена — односторонняя разность 2-го порядка."""
+    # МКР 2-го порядка; правое условие Робена — односторонняя разность 2-го порядка.
     if n < 3:
         raise ValueError("Для МКР нужны хотя бы 3 интервала.")
     x = np.linspace(A, B, n + 1)
@@ -68,7 +68,7 @@ def solve_ode_fdm(n=TASK1_INTERVALS):
 
 
 def solve_ode_fem(n=TASK1_INTERVALS):
-    """МКЭ Галёркина. Умножение на x даёт (x y')' - 2y/x = x^2."""
+    # МКЭ Галёркина. Умножение на x даёт (x y')' - 2y/x = x^2.
     if n < 1:
         raise ValueError("Нужен хотя бы 1 элемент.")
     x = np.linspace(A, B, n + 1)
@@ -173,7 +173,7 @@ def source(x, t):
 
 
 def solve_heat_fdm(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
-    """Неявная схема: Эйлер по t, центральные разности по x, O(tau + h^2)."""
+    # Неявная схема: Эйлер по t, центральные разности по x, O(tau + h^2).
     if nx < 3 or nt < 1:
         raise ValueError("Нужно nx >= 3 и nt >= 1.")
     h, tau = LEN / nx, TEND / nt
@@ -205,7 +205,7 @@ def solve_heat_fdm(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
 
 
 def solve_heat_fem(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
-    """Линейный МКЭ по x, неявный Эйлер по t: (M + tau K) u^{k+1} = M u^k + tau F."""
+    # Линейный МКЭ по x, неявный Эйлер по t: (M + tau K) u^{k+1} = M u^k + tau F.
     if nx < 3 or nt < 1:
         raise ValueError("Нужно nx >= 3 и nt >= 1.")
     h, tau = LEN / nx, TEND / nt
@@ -256,7 +256,7 @@ def solve_heat_fem(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
 
 @lru_cache(maxsize=1)
 def reference_heat():
-    """Эталон: метод прямых на 800 интервалах, Radau с rtol=1e-10."""
+    # Эталон: метод прямых на 800 интервалах, Radau с rtol=1e-10.
     n = REF_NX
     h = LEN / n
     x = np.linspace(0.0, LEN, n + 1)
@@ -267,11 +267,15 @@ def reference_heat():
     den = BETA - 1.5 * ALPHA / h
     p1 = -2.0 * ALPHA / (h * den)
     p2 = ALPHA / (2 * h * den)
-    mat = sp.diags([np.full(m - 1, lo), np.full(m, ce), np.full(m - 1, up)],
-                   [-1, 0, 1], format="lil")
-    mat[0, 0] += lo * p1
-    mat[0, 1] += lo * p2
-    mat = mat.tocsc()
+    main = np.full(m, ce)
+    main[0] += lo * p1
+    upper = np.full(m - 1, up)
+    upper[0] += lo * p2
+    mat = (
+        sp.diags(np.full(m - 1, lo), offsets=-1, shape=(m, m), format="csc")
+        + sp.diags(main, offsets=0, shape=(m, m), format="csc")
+        + sp.diags(upper, offsets=1, shape=(m, m), format="csc")
+    )
 
     def forcing(t):
         g = source(xi, t)
@@ -311,7 +315,7 @@ def heat_convergence():
 
 
 def heat_residuals(x, t, u):
-    """Невязки разностного уравнения и граничных условий для МКР."""
+    # Невязки разностного уравнения и граничных условий для МКР.
     h, tau = x[1] - x[0], t[1] - t[0]
     new = u[1:]
     ut = (new[:, 1:-1] - u[:-1, 1:-1]) / tau
@@ -497,8 +501,11 @@ def derivation_panel(parent, steps):
     ttk.Label(panel, text="Ход решения", font=("TkDefaultFont", 13, "bold")).pack(anchor="w", pady=(0, 8))
     body = ttk.Frame(panel); body.pack(fill="both", expand=True)
     scroll = ttk.Scrollbar(body); scroll.pack(side="right", fill="y")
-    text = tk.Text(body, width=46, wrap="word", borderwidth=0, padx=10, pady=8,
-                   background="white", yscrollcommand=scroll.set)
+    class ImageText(tk.Text):
+        photos: list[tk.PhotoImage]
+
+    text = ImageText(body, width=46, wrap="word", borderwidth=0, padx=10, pady=8,
+                     background="white", yscrollcommand=scroll.set)
     text.pack(side="left", fill="both", expand=True)
     scroll.configure(command=text.yview)
     text.tag_configure("h", font=("TkDefaultFont", 11, "bold"), spacing1=10, spacing3=4)
@@ -520,7 +527,8 @@ def derivation_panel(parent, steps):
 
 def canvas_page(notebook, label, draw, *args):
     from tkinter import ttk
-    from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+    from matplotlib.backends._backend_tk import NavigationToolbar2Tk
+    from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
     from matplotlib.figure import Figure
     frame = ttk.Frame(notebook)
     notebook.add(frame, text=label)
@@ -536,7 +544,8 @@ def canvas_page(notebook, label, draw, *args):
 def profile_page(notebook, data):
     import tkinter as tk
     from tkinter import ttk
-    from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+    from matplotlib.backends._backend_tk import NavigationToolbar2Tk
+    from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
     from matplotlib.figure import Figure
     t = data[1]
     frame = ttk.Frame(notebook)
@@ -599,7 +608,7 @@ def desktop_window(ode, heat):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__.splitlines()[0],
+    p = argparse.ArgumentParser(description="Расчётная работа, вариант 20. Две задачи численными методами.",
                                 formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument("--task", choices=("1", "2", "all"), default="all", help="номер задания")
     p.add_argument("--n", type=int, default=TASK1_INTERVALS, help="интервалы в задании 1")
