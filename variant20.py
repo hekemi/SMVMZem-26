@@ -161,7 +161,7 @@ def run_task1(n=TASK1_INTERVALS):
     for i, s in enumerate(sizes):
         rates = (f"{orders[0, i - 1]:9.4f} {orders[1, i - 1]:9.4f}" if i
                  else f"{'-':>9} {'-':>9}")
-        print(f"{s:5d} {errors[0, i]:14.6e} {errors[1, i]:14.6e} {rates}")
+        print(f"{s:5d} {errors[0, i]:14.12f} {errors[1, i]:14.12f} {rates}")
     return x, yf, ye, ref, conv
 
 
@@ -421,13 +421,13 @@ def run_task2(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
         print_errors("МКР (все слои)", uf[1:] - ref[1:])
         print_errors("МКЭ (все слои)", ue[1:] - ref[1:])
     r = heat_residuals(x, t, uf)
-    print(f"Невязки МКР (уравнение, левое ГУ, правое ГУ): {r[0]:.3e}, {r[1]:.3e}, {r[2]:.3e}")
+    print(f"Невязки МКР (уравнение, левое ГУ, правое ГУ): {r[0]:.15f}, {r[1]:.15f}, {r[2]:.15f}")
     rows, orders = heat_convergence()
     print("Сходимость (h и tau уменьшаются вдвое), ошибка на t = t_кон")
     print(f"{'Nx':>5} {'Nt':>5} {'Ошибка МКР':>14} {'Ошибка МКЭ':>14} {'p МКР':>8} {'p МКЭ':>8}")
     for i, (a, b, e1, e2) in enumerate(rows):
         pr = f"{orders[0, i - 1]:8.3f} {orders[1, i - 1]:8.3f}" if i else f"{'-':>8} {'-':>8}"
-        print(f"{a:5d} {b:5d} {e1:14.6e} {e2:14.6e} {pr}")
+        print(f"{a:5d} {b:5d} {e1:14.12f} {e2:14.12f} {pr}")
     return x, t, uf, ue, ref, (rows, orders)
 
 
@@ -455,7 +455,7 @@ HEAT_STEPS = (
 def print_errors(label, err):
     # Максимальная ошибка показывает худшее отклонение, RMSE — среднее
     # квадратичное отклонение по всем переданным точкам.
-    print(f"{label}: max |ошибка| = {np.max(np.abs(err)):.6e}, RMSE = {np.sqrt(np.mean(err**2)):.6e}")
+    print(f"{label}: max |ошибка| = {np.max(np.abs(err)):.12f}, RMSE = {np.sqrt(np.mean(err**2)):.12f}")
 
 
 def draw_ode_solutions(fig, data):
