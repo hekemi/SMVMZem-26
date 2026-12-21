@@ -17,22 +17,29 @@ from scipy.integrate import solve_ivp
 from scipy.linalg import solve_banded
 import scipy.sparse as sp
 
-# === Параметры сеток по умолчанию (N — число интервалов, узлов N+1) ===
+# === Параметры расчёта ===
+# По умолчанию в каждой пространственной сетке N интервалов и N+1 узлов.
+# Для исследования сходимости задаются отдельные наборы сеток: в первой
+# задаче меняется N, во второй одновременно уменьшаются шаги по x и по времени.
 TASK1_INTERVALS = 100
 TASK2_X_INTERVALS = 100
 TASK2_TIME_INTERVALS = 500
 TASK1_CONVERGENCE = (10, 20, 40, 80, 160)
 TASK2_CONVERGENCE = ((10, 25), (20, 50), (40, 100), (80, 200), (160, 400))
+# Более мелкая сетка используется как численный эталон для задачи 2.
 REF_NX, REF_NT = 800, 800   # сетка эталонного решения задания 2
 
 
 # === Задание 1 ===
+# Границы отрезка и корень характеристического уравнения однородной задачи.
 A, B = 0.7, 1.0
 S2 = np.sqrt(2.0)
 
 
 def exact_ode(x):
-    """y = x^3/7 + C1 x^sqrt2 + C2 x^(-sqrt2) (уравнение Эйлера, см. вывод)."""
+    """Вычисляет аналитическое решение уравнения Эйлера на заданных x."""
+    # Подстановка общего решения в два граничных условия даёт систему
+    # для C1 и C2. Решаем её один раз на вызов и вычисляем ответ для x.
     m = np.array([
         [A**S2, A**-S2],
         [-S2 + 0.5, S2 + 0.5],
@@ -44,14 +51,19 @@ def exact_ode(x):
 
 
 def solve_ode_fdm(n=TASK1_INTERVALS):
-    # МКР 2-го порядка; правое условие Робена — односторонняя разность 2-го порядка.
+    # Метод конечных разностей второго порядка. Центральные разности
+    # превращают дифференциальное уравнение во внутренней точке в строку
+    # трёхдиагональной системы.
     if n < 3:
         raise ValueError("Для МКР нужны хотя бы 3 интервала.")
     x = np.linspace(A, B, n + 1)
     h = (B - A) / n
+    # solve_banded ожидает диагонали в специальном массиве из трёх строк:
+    # верхняя, главная и нижняя. rhs — правая часть системы.
     bands = np.zeros((3, n + 1))
     upper, diagonal, lower = bands
     rhs = np.zeros(n + 1)
+    # Коэффициенты при y[i-1] и y[i+1] после аппроксимации y'' и y'/x.
     left = 1.0 / h**2 - 0.5 / (h * x[1:-1])
     right = 1.0 / h**2 + 0.5 / (h * x[1:-1])
     lower[:-2] = left
@@ -59,7 +71,10 @@ def solve_ode_fdm(n=TASK1_INTERVALS):
     upper[2:] = right
     rhs[1:-1] = x[1:-1]
     diagonal[0] = 1.0            # y(0.7) = 0
-    # -(3y_n - 4y_{n-1} + y_{n-2})/(2h) + 0.5 y_n = 1, исключаем y_{n-2}
+    # На правой границе применяем одностороннюю формулу второго порядка
+    # для производной. В неё входит y[n-2], поэтому заменяем его выражением
+    # из уравнения в предыдущем узле; так граничная строка остаётся
+    # трёхдиагональной и может решаться тем же методом прогонки.
     weight = (-0.5 / h) / left[-1]
     lower[-2] = 2.0 / h - weight * diagonal[-2]
     diagonal[-1] = -1.5 / h + 0.5 - weight * right[-1]
@@ -68,13 +83,19 @@ def solve_ode_fdm(n=TASK1_INTERVALS):
 
 
 def solve_ode_fem(n=TASK1_INTERVALS):
-    # МКЭ Галёркина. Умножение на x даёт (x y')' - 2y/x = x^2.
+    # Метод конечных элементов Галёркина с линейными функциями на каждом
+    # отрезке сетки. После умножения уравнения на x его диффузионная часть
+    # записывается как производная (x*y')', что удобно для слабой формы.
     if n < 1:
         raise ValueError("Нужен хотя бы 1 элемент.")
     x = np.linspace(A, B, n + 1)
+    # Глобальная матрица имеет только главную и две соседние диагонали:
+    # линейный конечный элемент связывает только два своих узла.
     bands = np.zeros((3, n + 1))
     upper, diagonal, lower = bands
     rhs = np.zeros(n + 1)
+    # Две точки Гаусса на [-1, 1] и значения линейных базисных функций
+    # в этих точках; они используются для численного интегрирования.
     pts = np.array([-1.0, 1.0]) / np.sqrt(3.0)
     basis = np.column_stack(((1.0 - pts) / 2.0, (1.0 + pts) / 2.0))
     for e in range(n):
@@ -83,25 +104,33 @@ def solve_ode_fem(n=TASK1_INTERVALS):
         d = np.array([-1.0, 1.0]) / h
         xq = (xl + xr) / 2.0 + h / 2.0 * pts
         w = h / 2.0
+        # Локальная матрица элемента: производная часть и член с y/x.
+        # Затем локальные коэффициенты добавляются в соответствующие
+        # диагонали глобальной трёхдиагональной матрицы.
         local = w * np.sum(xq) * np.outer(d, d)
         local += basis.T @ ((w * 2.0 / xq)[:, None] * basis)
         diagonal[e:e + 2] += local.diagonal()
         upper[e + 1] += local[0, 1]
         lower[e] += local[1, 0]
+        # Интеграл правой части переносится в локальный вектор нагрузки,
+        # а затем суммируется в глобальном rhs.
         rhs[e:e + 2] -= basis.T @ (w * xq**2)
-    # естественное условие: y'(1) = 0.5 y(1) - 1
+    # Условие Робена включается в слабую форму как граничный вклад
+    # в последнюю строку системы.
     diagonal[-1] -= 0.5
     rhs[-1] -= 1.0
-    # условие Дирихле y(0.7) = 0
+    # Условие Дирихле задаёт значение первого узла непосредственно.
+    # Соседняя связь с этим известным нулём удаляется из системы.
     diagonal[0] = 1.0
     upper[1] = 0.0
     rhs[0] = 0.0
     rhs[1] -= 0.0
-    # убираем связь строки 1 со значением y0 (оно равно нулю)
     return x, solve_banded((1, 1), bands, rhs)
 
 
 def ode_convergence():
+    # Считаем максимальную ошибку на нескольких сетках. При уменьшении шага
+    # вдвое порядок оценивается как log2(E_h / E_(h/2)).
     sizes = np.array(TASK1_CONVERGENCE)
     errors = np.empty((2, len(sizes)))
     for j, n in enumerate(sizes):
@@ -114,6 +143,8 @@ def ode_convergence():
 
 
 def run_task1(n=TASK1_INTERVALS):
+    # Решаем задачу двумя численными методами, сравниваем с точным решением
+    # и печатаем значения, погрешности и таблицу наблюдаемой сходимости.
     x, yf = solve_ode_fdm(n)
     _, ye = solve_ode_fem(n)
     ref = exact_ode(x)
@@ -135,6 +166,7 @@ def run_task1(n=TASK1_INTERVALS):
 
 
 ODE_STEPS = (
+    # Эти пояснения показываются в боковой панели графического интерфейса.
     ("1. Приводим к уравнению Эйлера",
      "Умножаем на x². Однородная часть — уравнение Эйлера, решение ищем в виде x^r.",
      (r"$x^2y''+xy'-2y=x^3$", r"$r^2-2=0,\ r=\pm\sqrt{2}$")),
@@ -150,12 +182,16 @@ ODE_STEPS = (
 )
 
 
-# === Задание 2 ===
+# === Задание 2: нестационарное уравнение теплопроводности ===
+# AA, BB, CC соответствуют коэффициентам a², b и c в уравнении.
 AA, BB, CC = 0.5, 0.1, 0.2     # a^2, b, c
 LEN, TEND = 0.5, 10.0
+# Граничные коэффициенты для условия Робена на x=0.
 ALPHA, BETA = -0.1, 1.0
 
 
+# Заданные функции начального/граничных условий и источника.
+# В phi1 и phi2 время нормировано на длительность расчёта TEND.
 def phi1(t):
     return np.cos(t / TEND)
 
@@ -173,14 +209,19 @@ def source(x, t):
 
 
 def solve_heat_fdm(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
-    # Неявная схема: Эйлер по t, центральные разности по x, O(tau + h^2).
+    # Метод конечных разностей: неявный Эйлер по времени и центральные
+    # разности по пространству. На каждом временном слое решается одна
+    # трёхдиагональная система.
     if nx < 3 or nt < 1:
         raise ValueError("Нужно nx >= 3 и nt >= 1.")
     h, tau = LEN / nx, TEND / nt
     x = np.linspace(0.0, LEN, nx + 1)
     t = np.linspace(0.0, TEND, nt + 1)
     u = np.empty((nt + 1, nx + 1))
+    # Начальное распределение температуры задаётся сразу во всех узлах.
     u[0] = psi(x)
+    # Коэффициенты строки неявной системы во внутренних узлах:
+    # нижняя, главная и верхняя диагонали после переноса членов влево.
     lo = -AA / h**2 + BB / (2 * h)
     ce = 1.0 / tau + 2 * AA / h**2 - CC
     up = -AA / h**2 - BB / (2 * h)
@@ -189,7 +230,9 @@ def solve_heat_fdm(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
     lower[:-2] = lo
     diagonal[1:-1] = ce
     upper[2:] = up
-    # левое условие: ALPHA*(-3u0+4u1-u2)/(2h) + BETA*u0 = phi1, исключаем u2
+    # Левое условие Робена аппроксимируется односторонней производной
+    # второго порядка. Чтобы сохранить трёхдиагональную систему, u2
+    # исключается с помощью уравнения во внутреннем узле i=1.
     weight = (-ALPHA / (2 * h)) / up
     diagonal[0] = BETA - 1.5 * ALPHA / h - weight * lo
     upper[1] = 2.0 * ALPHA / h - weight * ce
@@ -197,6 +240,8 @@ def solve_heat_fdm(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
     lower[-2] = 0.0
     rhs = np.empty(nx + 1)
     for k in range(1, nt + 1):
+        # Правая часть использует решение предыдущего слоя и источник
+        # на новом слое (неявный шаг по времени).
         rhs[1:-1] = u[k - 1, 1:-1] / tau + source(x[1:-1], t[k])
         rhs[0] = phi1(t[k]) - weight * rhs[1]
         rhs[-1] = phi2(t[k])
@@ -205,21 +250,30 @@ def solve_heat_fdm(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
 
 
 def solve_heat_fem(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
-    # Линейный МКЭ по x, неявный Эйлер по t: (M + tau K) u^{k+1} = M u^k + tau F.
+    # Линейный МКЭ по пространству и неявный Эйлер по времени.
+    # На каждом шаге решается (M + tau*K) u_new = M*u_old + tau*F,
+    # где M — матрица масс, K — матрица пространственных операторов,
+    # F — вектор нагрузки от источника и граничного условия.
     if nx < 3 or nt < 1:
         raise ValueError("Нужно nx >= 3 и nt >= 1.")
     h, tau = LEN / nx, TEND / nt
     x = np.linspace(0.0, LEN, nx + 1)
     t = np.linspace(0.0, TEND, nt + 1)
     n = nx + 1
+    # Для линейных элементов на равномерной сетке матрицы масс и
+    # производных имеют аналитические диагональные и соседние элементы.
     m_d = np.full(n, 2 * h / 3); m_d[[0, -1]] /= 2
     m_o = np.full(n - 1, h / 6)
     s_d = np.full(n, 2 / h); s_d[[0, -1]] /= 2
     s_o = np.full(n - 1, -1 / h)
+    # C — матрица конвективного члена; интегрирование по частям задаёт
+    # ненулевые крайние диагональные элементы.
     c_d = np.zeros(n); c_d[0], c_d[-1] = -0.5, 0.5
     c_u = np.full(n - 1, 0.5)      # (i, i+1)
     c_l = np.full(n - 1, -0.5)     # (i+1, i)
-    # K = a^2 S - b C - c M; слагаемое Робена слева: -a^2*BETA/ALPHA в (0,0)
+    # Собираем K из диффузионной (S), конвективной (C) и реакционной (M)
+    # частей. Условие Робена добавляет граничный член в левый диагональный
+    # элемент; справа значение Дирихле задаётся напрямую.
     k_d = AA * s_d - BB * c_d - CC * m_d
     k_d[0] += -AA * BETA / ALPHA
     k_u = AA * s_o - BB * c_u - CC * m_o
@@ -237,6 +291,8 @@ def solve_heat_fem(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
     u[0] = psi(x)
     for k in range(1, nt + 1):
         tk = t[k]
+        # Интегрируем источник на каждом элементе в двух точках Гаусса
+        # и распределяем вклад по двум локальным базисным функциям.
         load = np.zeros(n)
         for e in range(nx):
             xq = x[e] + h * (1 + g) / 2
@@ -244,6 +300,7 @@ def solve_heat_fem(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
             wq = h / 2
             load[e] += wq * np.sum(fq * (x[e + 1] - xq) / h)
             load[e + 1] += wq * np.sum(fq * (xq - x[e]) / h)
+        # Вычисляем M*u на трёх диагоналях, затем добавляем tau*F.
         rhs = m_d * u[k - 1]
         rhs[1:] += m_o * u[k - 1, :-1]
         rhs[:-1] += m_o * u[k - 1, 1:]
@@ -256,7 +313,9 @@ def solve_heat_fem(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
 
 @lru_cache(maxsize=1)
 def reference_heat():
-    # Эталон: метод прямых на 800 интервалах, Radau с rtol=1e-10.
+    # Строим высокоточное опорное решение методом прямых: пространство
+    # дискретизуется на мелкой сетке, а полученная система ОДУ интегрируется
+    # неявным решателем Radau с малыми допусками ошибки.
     n = REF_NX
     h = LEN / n
     x = np.linspace(0.0, LEN, n + 1)
@@ -267,6 +326,8 @@ def reference_heat():
     den = BETA - 1.5 * ALPHA / h
     p1 = -2.0 * ALPHA / (h * den)
     p2 = ALPHA / (2 * h * den)
+    # Собираем разреженную трёхдиагональную матрицу для внутренних узлов.
+    # Первый узел содержит поправки от аппроксимации левого условия Робена.
     main = np.full(m, ce)
     main[0] += lo * p1
     upper = np.full(m - 1, up)
@@ -278,6 +339,8 @@ def reference_heat():
     )
 
     def forcing(t):
+        # Источник для внутренних узлов; слагаемые от обоих граничных
+        # условий перенесены в правую часть системы ОДУ.
         g = source(xi, t)
         g[0] += lo * phi1(t) / den
         g[-1] += up * phi2(t)
@@ -286,6 +349,8 @@ def reference_heat():
     t_eval = np.linspace(0.0, TEND, REF_NT + 1)
     sol = solve_ivp(lambda t, u: mat @ u + forcing(t), (0, TEND), psi(xi),
                     method="Radau", jac=mat, t_eval=t_eval, rtol=1e-10, atol=1e-12)
+    # Восстанавливаем решение во внутренних узлах и на правой границе.
+    # Значение слева восстанавливается из аппроксимированного условия Робена.
     inner = sol.y.T
     out = np.empty((REF_NT + 1, n + 1))
     out[:, 1:-1] = inner
@@ -296,6 +361,9 @@ def reference_heat():
 
 
 def reference_on(x, t):
+    # Выбираем значения эталонного решения на узлах переданной сетки.
+    # Индексы округляются, поскольку расчётные сетки должны совпадать
+    # с подмножеством узлов эталонной сетки.
     xr, tr, ur = reference_heat()
     ix = np.rint(np.arange(len(x)) * (len(xr) - 1) / (len(x) - 1)).astype(int)
     it = np.rint(np.arange(len(t)) * (len(tr) - 1) / (len(t) - 1)).astype(int)
@@ -303,6 +371,8 @@ def reference_on(x, t):
 
 
 def heat_convergence():
+    # Для каждой пары (Nx, Nt) сравниваем оба численных метода с эталоном
+    # в конечный момент времени и оцениваем порядок при делении шагов пополам.
     rows = []
     for nx, nt in TASK2_CONVERGENCE:
         x, t, uf = solve_heat_fdm(nx, nt)
@@ -315,7 +385,8 @@ def heat_convergence():
 
 
 def heat_residuals(x, t, u):
-    # Невязки разностного уравнения и граничных условий для МКР.
+    # Проверяем, насколько решение МКР удовлетворяет исходному уравнению
+    # и обоим граничным условиям на каждом временном слое.
     h, tau = x[1] - x[0], t[1] - t[0]
     new = u[1:]
     ut = (new[:, 1:-1] - u[:-1, 1:-1]) / tau
@@ -327,6 +398,9 @@ def heat_residuals(x, t, u):
 
 
 def run_task2(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
+    # Выполняем расчёты МКР и МКЭ, печатаем выборку значений и ошибки.
+    # Эталон сравнивается напрямую, только если его сетка содержит все узлы
+    # расчётной сетки; затем выводятся невязки и таблица сходимости.
     x, t, uf = solve_heat_fdm(nx, nt)
     _, _, ue = solve_heat_fem(nx, nt)
     ref = reference_on(x, t) if (REF_NX % nx == 0 and REF_NT % nt == 0) else None
@@ -358,6 +432,7 @@ def run_task2(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
 
 
 HEAT_STEPS = (
+    # Пошаговое описание схемы для панели графического интерфейса.
     ("1. Сетка", "Узлы x_i = ih, h = L/N_x; t_k = k·tau, tau = t_кон/N_t. Время в условиях: t̄ = t/t_кон.", ()),
     ("2. Неявная схема",
      "Все пространственные члены берутся на новом слое k+1. Схема абсолютно устойчива, порядок O(tau + h²).",
@@ -378,10 +453,14 @@ HEAT_STEPS = (
 
 # === Вывод и графики ===
 def print_errors(label, err):
+    # Максимальная ошибка показывает худшее отклонение, RMSE — среднее
+    # квадратичное отклонение по всем переданным точкам.
     print(f"{label}: max |ошибка| = {np.max(np.abs(err)):.6e}, RMSE = {np.sqrt(np.mean(err**2)):.6e}")
 
 
 def draw_ode_solutions(fig, data):
+    # Сравниваем аналитическое решение с МКР и МКЭ на одной диаграмме.
+    # Для гладкой кривой аналитическая функция вычисляется на плотной сетке.
     x, yf, ye, ref, _ = data
     ax = fig.add_subplot(111)
     dense = np.linspace(x[0], x[-1], 400)
@@ -393,6 +472,7 @@ def draw_ode_solutions(fig, data):
 
 
 def draw_ode_errors(fig, data):
+    # Показываем знаковую разность между численным и аналитическим ответами.
     x, yf, ye, ref, _ = data
     ax = fig.add_subplot(111)
     ax.plot(x, yf - ref, label="МКР"); ax.plot(x, ye - ref, label="МКЭ")
@@ -402,6 +482,8 @@ def draw_ode_errors(fig, data):
 
 
 def draw_ode_conv(fig, data):
+    # Слева — уменьшение абсолютной ошибки, справа — оценка порядка метода.
+    # При втором порядке график p должен приближаться к значению 2.
     sizes, errs, orders = data[4]
     a1 = fig.add_subplot(121); a2 = fig.add_subplot(122)
     h = (B - A) / sizes
@@ -416,6 +498,8 @@ def draw_ode_conv(fig, data):
 
 
 def draw_heat_profile(fig, data, k):
+    # Срез u(x,t) для выбранного временного слоя k; эталон может отсутствовать,
+    # если сетка расчёта не согласована с сеткой опорного решения.
     x, t, uf, ue, ref, _ = data
     ax = fig.add_subplot(111)
     if ref is not None:
@@ -429,6 +513,7 @@ def draw_heat_profile(fig, data, k):
 
 
 def draw_heat_map(fig, data):
+    # Цветовая карта показывает распределение решения по пространству и времени.
     x, t, uf = data[:3]
     ax = fig.add_subplot(111)
     im = ax.pcolormesh(x, t, uf, shading="nearest", cmap="viridis", rasterized=True)
@@ -437,6 +522,8 @@ def draw_heat_map(fig, data):
 
 
 def draw_heat_surface(fig, data):
+    # Трёхмерная поверхность строится по МКР. Для быстрой отрисовки число
+    # отображаемых узлов ограничено, но сам расчёт выполняется на полной сетке.
     x, t, uf = data[:3]
     ax = fig.add_subplot(111, projection="3d")
     ix = np.linspace(0, len(x) - 1, min(len(x), 55), dtype=int)
@@ -447,6 +534,7 @@ def draw_heat_surface(fig, data):
 
 
 def draw_heat_errors(fig, data):
+    # Для каждого времени строим максимальную по x ошибку относительно эталона.
     x, t, uf, ue, ref, _ = data
     ax = fig.add_subplot(111)
     if ref is None:
@@ -459,6 +547,8 @@ def draw_heat_errors(fig, data):
 
 
 def draw_heat_conv(fig, data):
+    # Сравниваем конечную ошибку на последовательности всё более мелких сеток
+    # и выводим наблюдаемый порядок сходимости обоих методов.
     rows, orders = data[5]
     a1 = fig.add_subplot(121); a2 = fig.add_subplot(122)
     nx = np.array([r[0] for r in rows])
@@ -472,6 +562,8 @@ def draw_heat_conv(fig, data):
 
 
 def save_all(ode, heat):
+    # Формируем список графиков только для тех задач, которые были рассчитаны,
+    # сохраняем каждый в PNG в текущую рабочую папку.
     from matplotlib.figure import Figure
     jobs = []
     if ode is not None:
@@ -490,6 +582,9 @@ def save_all(ode, heat):
 
 # === Окно (Tkinter + Matplotlib) ===
 def derivation_panel(parent, steps):
+    # Создаёт прокручиваемую панель с русским текстом и формулами.
+    # Формулы рендерятся Matplotlib в изображения, ссылки на PhotoImage
+    # сохраняются в самом виджете, чтобы Tkinter не удалил их из памяти.
     import base64
     from io import BytesIO
     import tkinter as tk
@@ -526,6 +621,8 @@ def derivation_panel(parent, steps):
 
 
 def canvas_page(notebook, label, draw, *args):
+    # Создаёт вкладку с одной диаграммой и стандартной панелью управления:
+    # масштабирование, перемещение и сохранение рисунка.
     from tkinter import ttk
     from matplotlib.backends._backend_tk import NavigationToolbar2Tk
     from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -542,6 +639,8 @@ def canvas_page(notebook, label, draw, *args):
 
 
 def profile_page(notebook, data):
+    # Вкладка профиля решения: ползунок выбирает временной слой,
+    # после чего график перерисовывается для выбранного момента.
     import tkinter as tk
     from tkinter import ttk
     from matplotlib.backends._backend_tk import NavigationToolbar2Tk
@@ -560,6 +659,7 @@ def profile_page(notebook, data):
     label = ttk.Label(controls, width=14)
 
     def show(value):
+        # Значение шкалы округляется до ближайшего индекса временной сетки.
         k = int(round(float(value)))
         fig.clear()
         draw_heat_profile(fig, data, k)
@@ -575,6 +675,8 @@ def profile_page(notebook, data):
 
 
 def desktop_window(ode, heat):
+    # Собирает главное окно: отдельная вкладка на каждую рассчитанную задачу,
+    # в каждой вкладке — графики и пояснения к математическому методу.
     import tkinter as tk
     from tkinter import ttk
     root = tk.Tk()
@@ -608,6 +710,8 @@ def desktop_window(ode, heat):
 
 
 def main():
+    # Читает параметры командной строки, проверяет размеры сеток и запускает
+    # выбранные расчёты. По запросу дополнительно строит PNG или GUI.
     p = argparse.ArgumentParser(description="Расчётная работа, вариант 20. Две задачи численными методами.",
                                 formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument("--task", choices=("1", "2", "all"), default="all", help="номер задания")
@@ -619,6 +723,8 @@ def main():
     a = p.parse_args()
     if a.n < 3 or a.nx < 3 or a.nt < 1:
         p.error("--n >= 3, --nx >= 3, --nt >= 1")
+    # Неиспользуемая задача получает None; это позволяет запускать только
+    # первую или только вторую часть программы.
     ode = run_task1(a.n) if a.task in ("1", "all") else None
     heat = run_task2(a.nx, a.nt) if a.task in ("2", "all") else None
     if a.save:
