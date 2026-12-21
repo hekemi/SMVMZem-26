@@ -7,6 +7,7 @@
 # Окно с графиками:        python3 variant20.py --gui
 # Сохранить графики в PNG: python3 variant20.py --save
 # Параметры сеток:         python3 variant20.py --n 200 --nx 100 --nt 500
+# python variant20.py --task 2 --nx 100 --nt 400 --gui
 # Зависимости: numpy, scipy, matplotlib; для окна ещё Tkinter (python3-tk).
 
 import argparse
