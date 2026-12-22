@@ -23,11 +23,12 @@ import scipy.sparse as sp
 # Для исследования сходимости задаются отдельные наборы сеток: в первой
 # задаче меняется N, во второй одновременно уменьшаются шаги по x и по времени.
 TASK1_INTERVALS = 100
-TASK2_X_INTERVALS = 100
-TASK2_TIME_INTERVALS = 500
+TASK2_X_INTERVALS = 400
+TASK2_TIME_INTERVALS = 400
 TASK1_CONVERGENCE = (10, 20, 40, 80, 160)
 TASK2_CONVERGENCE = ((10, 25), (20, 50), (40, 100), (80, 200), (160, 400))
-# Более мелкая сетка используется как численный эталон для задачи 2.
+# Минимальная сетка численного эталона задания 2. Для сравнения с более
+# мелкой расчётной сеткой эталон автоматически уточняется.
 REF_NX, REF_NT = 800, 800   # сетка эталонного решения задания 2
 
 
@@ -84,7 +85,7 @@ def solve_ode_fdm(n=TASK1_INTERVALS):
 
 
 def solve_ode_fem(n=TASK1_INTERVALS):
-    # Метод конечных элементов Галёркина с линейными функциями на каждом
+    # Метод конечных элементов с линейными функциями на каждом
     # отрезке сетки. После умножения уравнения на x его диффузионная часть
     # записывается как производная (x*y')', что удобно для слабой формы.
     if n < 1:
@@ -312,12 +313,12 @@ def solve_heat_fem(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
     return x, t, u
 
 
-@lru_cache(maxsize=1)
-def reference_heat():
+@lru_cache(maxsize=4)
+def reference_heat(nx=REF_NX, nt=REF_NT):
     # Строим высокоточное опорное решение методом прямых: пространство
     # дискретизуется на мелкой сетке, а полученная система ОДУ интегрируется
     # неявным решателем Radau с малыми допусками ошибки.
-    n = REF_NX
+    n = nx
     h = LEN / n
     x = np.linspace(0.0, LEN, n + 1)
     xi = x[1:-1]
@@ -347,13 +348,13 @@ def reference_heat():
         g[-1] += up * phi2(t)
         return g
 
-    t_eval = np.linspace(0.0, TEND, REF_NT + 1)
+    t_eval = np.linspace(0.0, TEND, nt + 1)
     sol = solve_ivp(lambda t, u: mat @ u + forcing(t), (0, TEND), psi(xi),
                     method="Radau", jac=mat, t_eval=t_eval, rtol=1e-10, atol=1e-12)
     # Восстанавливаем решение во внутренних узлах и на правой границе.
     # Значение слева восстанавливается из аппроксимированного условия Робена.
     inner = sol.y.T
-    out = np.empty((REF_NT + 1, n + 1))
+    out = np.empty((nt + 1, n + 1))
     out[:, 1:-1] = inner
     out[:, -1] = phi2(t_eval)
     out[:, 0] = (phi1(t_eval) - ALPHA * (4 * inner[:, 0] - inner[:, 1]) / (2 * h)) / den
@@ -362,12 +363,15 @@ def reference_heat():
 
 
 def reference_on(x, t):
-    # Выбираем значения эталонного решения на узлах переданной сетки.
-    # Индексы округляются, поскольку расчётные сетки должны совпадать
-    # с подмножеством узлов эталонной сетки.
-    xr, tr, ur = reference_heat()
-    ix = np.rint(np.arange(len(x)) * (len(xr) - 1) / (len(x) - 1)).astype(int)
-    it = np.rint(np.arange(len(t)) * (len(tr) - 1) / (len(t) - 1)).astype(int)
+    # Эталонная сетка содержит все узлы расчётной и как минимум вдвое
+    # мельче неё. Поэтому сравнение работает для любых nx и nt без округления
+    # к ближайшему узлу и без интерполяции самого эталонного решения.
+    nx, nt = len(x) - 1, len(t) - 1
+    ref_nx = nx * max(2, (REF_NX + nx - 1) // nx)
+    ref_nt = nt * max(2, (REF_NT + nt - 1) // nt)
+    xr, tr, ur = reference_heat(ref_nx, ref_nt)
+    ix = np.arange(len(x)) * (len(xr) - 1) // nx
+    it = np.arange(len(t)) * (len(tr) - 1) // nt
     return ur[np.ix_(it, ix)]
 
 
@@ -400,11 +404,11 @@ def heat_residuals(x, t, u):
 
 def run_task2(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
     # Выполняем расчёты МКР и МКЭ, печатаем выборку значений и ошибки.
-    # Эталон сравнивается напрямую, только если его сетка содержит все узлы
-    # расчётной сетки; затем выводятся невязки и таблица сходимости.
+    # Эталон автоматически уточняется так, чтобы содержать узлы расчётной
+    # сетки; затем выводятся невязки и таблица сходимости.
     x, t, uf = solve_heat_fdm(nx, nt)
     _, _, ue = solve_heat_fem(nx, nt)
-    ref = reference_on(x, t) if (REF_NX % nx == 0 and REF_NT % nt == 0) else None
+    ref = reference_on(x, t)
     print(f"\nЗадание 2. Nx = {nx}, h = {x[1]:.6g}; Nt = {nt}, tau = {t[1]:.6g}")
     xi = np.linspace(0, nx, min(5, nx + 1), dtype=int)
     ti = np.linspace(0, nt, min(6, nt + 1), dtype=int)
@@ -412,15 +416,14 @@ def run_task2(nx=TASK2_X_INTERVALS, nt=TASK2_TIME_INTERVALS):
     print(f"{'t':>8}" + "".join(f"{f'x={x[i]:.3g}':>14}" for i in xi))
     for k in ti:
         print(f"{t[k]:8.4f}" + "".join(f"{uf[k, i]:14.8f}" for i in xi))
-    if ref is not None:
-        print("Сравнение при t = t_кон")
-        print(f"{'x':>8} {'МКР':>14} {'МКЭ':>14} {'Эталон':>14}")
-        for i in xi:
-            print(f"{x[i]:8.4f} {uf[-1, i]:14.8f} {ue[-1, i]:14.8f} {ref[-1, i]:14.8f}")
-        print_errors("МКР (последний слой)", uf[-1] - ref[-1])
-        print_errors("МКЭ (последний слой)", ue[-1] - ref[-1])
-        print_errors("МКР (все слои)", uf[1:] - ref[1:])
-        print_errors("МКЭ (все слои)", ue[1:] - ref[1:])
+    print("Сравнение при t = t_кон")
+    print(f"{'x':>8} {'МКР':>14} {'МКЭ':>14} {'Эталон':>14}")
+    for i in xi:
+        print(f"{x[i]:8.4f} {uf[-1, i]:14.8f} {ue[-1, i]:14.8f} {ref[-1, i]:14.8f}")
+    print_errors("МКР (последний слой)", uf[-1] - ref[-1])
+    print_errors("МКЭ (последний слой)", ue[-1] - ref[-1])
+    print_errors("МКР (все слои)", uf[1:] - ref[1:])
+    print_errors("МКЭ (все слои)", ue[1:] - ref[1:])
     r = heat_residuals(x, t, uf)
     print(f"Невязки МКР (уравнение, левое ГУ, правое ГУ): {r[0]:.15f}, {r[1]:.15f}, {r[2]:.15f}")
     rows, orders = heat_convergence()
@@ -499,12 +502,10 @@ def draw_ode_conv(fig, data):
 
 
 def draw_heat_profile(fig, data, k):
-    # Срез u(x,t) для выбранного временного слоя k; эталон может отсутствовать,
-    # если сетка расчёта не согласована с сеткой опорного решения.
+    # Срез u(x,t) для выбранного временного слоя k.
     x, t, uf, ue, ref, _ = data
     ax = fig.add_subplot(111)
-    if ref is not None:
-        ax.plot(x, ref[k], "0.2", label="Эталон")
+    ax.plot(x, ref[k], "0.2", label="Эталон")
     ax.plot(x, uf[k], "--", color="tab:blue", label="МКР")
     ax.plot(x, ue[k], ":", color="tab:orange", lw=2, label="МКЭ")
     ax.set(title=f"Профиль при t = {t[k]:.4g} с", xlabel="x, м", ylabel="u(x,t)")
@@ -538,9 +539,6 @@ def draw_heat_errors(fig, data):
     # Для каждого времени строим максимальную по x ошибку относительно эталона.
     x, t, uf, ue, ref, _ = data
     ax = fig.add_subplot(111)
-    if ref is None:
-        ax.text(.5, .5, "Эталон доступен при Nx | 800 и Nt | 800", ha="center")
-        return
     ax.semilogy(t[1:], np.max(np.abs(uf[1:] - ref[1:]), axis=1), label="МКР")
     ax.semilogy(t[1:], np.max(np.abs(ue[1:] - ref[1:]), axis=1), label="МКЭ")
     ax.set(title="Максимальная по x ошибка на слое", xlabel="t, с", ylabel="max |u − эталон|")
